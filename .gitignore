@@ -153,5 +153,6 @@ venv/
 Debug/
 vcpkg_installed/
 .env
+.local/
 .next/
 app.zip

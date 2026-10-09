@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!docker/
+!docker/**
+!target/
+!target/tio-websockify-1.0.0.jar

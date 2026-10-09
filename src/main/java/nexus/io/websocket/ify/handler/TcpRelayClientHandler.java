@@ -9,14 +9,9 @@ import nexus.io.tio.core.ChannelContext;
 import nexus.io.tio.core.Tio;
 import nexus.io.tio.core.TioConfig;
 import nexus.io.tio.websocket.common.WebSocketResponse;
+import nexus.io.websocket.ify.model.RelaySession;
 
 public class TcpRelayClientHandler implements ClientAioHandler {
-
-  private final ChannelContext wsCtx;
-
-  public TcpRelayClientHandler(ChannelContext wsCtx) {
-    this.wsCtx = wsCtx;
-  }
 
   @Override
   public Packet decode(ByteBuffer buffer, int limit, int position, int readableLength, ChannelContext ctx) {
@@ -37,11 +32,16 @@ public class TcpRelayClientHandler implements ClientAioHandler {
 
   @Override
   public void handler(Packet packet, ChannelContext tcpCtx) throws Exception {
-    // 从 VNC Server 读到 bytes，转发为 WebSocket 二进制帧
+    RelaySession session = (RelaySession) tcpCtx.getAttribute(RelaySession.ATTRIBUTE);
+    if (session == null || session.isClosed()) {
+      Tio.remove(tcpCtx, "WebSocket unavailable");
+      return;
+    }
     byte[] bs = ((BytePacket) packet).getBytes();
     WebSocketResponse wsResp = WebSocketResponse.fromBytes(bs);
-    // 注意：不要走 Tio.send(tcpCtx)，而要把 WS context 传给它
-    Tio.send(wsCtx, wsResp);
+    if (!Tio.send(session.getWebsocket(), wsResp)) {
+      session.close("WebSocket send failed");
+    }
   }
 
   @Override

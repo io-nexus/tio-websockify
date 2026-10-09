@@ -1,0 +1,27 @@
+services:
+  desktop:
+    image: tio-websockify-desktop:latest
+    build:
+      context: .
+      args:
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+        NO_PROXY: localhost,127.0.0.1
+    container_name: tio-websockify-desktop
+    ports:
+      - "127.0.0.1:${DESKTOP_PORT:-8080}:8080"
+    shm_size: 1gb
+    restart: unless-stopped
+    environment:
+      VNC_PASSWORD_FILE: /run/secrets/vnc_password
+      VNC_GEOMETRY: ${VNC_GEOMETRY:-1600x900}
+      CHROME_PROXY_SERVER: ${CHROME_PROXY_SERVER:-}
+    secrets:
+      - vnc_password
+    volumes:
+      - desktop-home:/home/desktop
+secrets:
+  vnc_password:
+    file: ./.local/vnc-password
+volumes:
+  desktop-home:
