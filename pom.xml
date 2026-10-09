@@ -19,8 +19,8 @@
 
 
     <!-- 应用程序属性 -->
-    <final.name>web-hello</final.name>
-    <main.class>com.litongjava.websockify.WebsocketIfyApp</main.class>
+    <final.name>tio-websockify</final.name>
+    <main.class>nexus.io.websocket.ify.WebsocketIfyApp</main.class>
   </properties>
 
   <dependencies>
