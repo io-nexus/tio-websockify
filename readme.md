@@ -147,4 +147,4 @@ sudo cat .local/vnc-password
 - `listener`：底层连接关闭时清理转发会话。
 - `config`：注册 GET 与 WebSocket 路由。
 
-项目地址：[tio-websockify](https://github.com/litongjava/tio-websockify)。
+项目地址：[tio-websockify](https://github.com/io-nexus/tio-websockify)。
