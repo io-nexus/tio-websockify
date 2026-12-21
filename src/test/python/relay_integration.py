@@ -1,5 +1,6 @@
 """Run after build; uses only the Python standard library and an isolated Java process."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import json
 import os
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def receive(sock, size):
-    data = b""
+    data = bytearray()
     while len(data) < size:
         chunk = sock.recv(size - len(data))
         if not chunk:
@@ -36,8 +37,15 @@ def frame(sock):
 def send(sock, payload, opcode=2):
     mask = os.urandom(4)
     size = len(payload)
-    header = bytes([128 | opcode, 128 | size]) if size < 126 else bytes([128 | opcode, 254]) + struct.pack("!H", size)
-    sock.sendall(header + mask + bytes(value ^ mask[i % 4] for i, value in enumerate(payload)))
+    if size < 126:
+        header = bytes([128 | opcode, 128 | size])
+    elif size <= 65535:
+        header = bytes([128 | opcode, 254]) + struct.pack("!H", size)
+    else:
+        header = bytes([128 | opcode, 255]) + struct.pack("!Q", size)
+    key = (mask * ((size + 3) // 4))[:size]
+    masked = int.from_bytes(payload, 'big') ^ int.from_bytes(key, 'big')
+    sock.sendall(header + mask + masked.to_bytes(size, 'big'))
 
 
 def websocket(port):
@@ -57,6 +65,53 @@ def closed(sock):
         assert sock.recv(1) == b"", "Expected disconnected socket"
     except ConnectionResetError:
         pass
+
+
+def slow_readers(port, backend):
+    # Saturate both directions independently; TCP segmentation and WebSocket
+    # frame boundaries need not match. An unrelated session must still work.
+    with ThreadPoolExecutor(max_workers=2) as pool, websocket(port) as ws, backend.accept()[0] as tcp:
+        for sock in (tcp, ws):
+            sock.settimeout(15)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        data = os.urandom(8 * 1024 * 1024 + 123)
+        outbound = os.urandom(len(data))
+        block = 256 * 1024
+
+        def upload():
+            for offset in range(0, len(outbound), block):
+                send(ws, outbound[offset:offset + block])
+
+        download = pool.submit(tcp.sendall, data)
+        uploading = pool.submit(upload)
+        time.sleep(0.3)
+        with websocket(port) as other, backend.accept()[0] as peer:
+            peer.settimeout(5)
+            send(other, b"input")
+            assert receive(peer, 5) == b"input"
+            peer.sendall(b"screen")
+            assert frame(other) == (2, b"screen")
+        assert not download.done() and not uploading.done(), "expected backpressure on both senders"
+        offset = 0
+        while offset < len(data):
+            opcode, chunk = frame(ws)
+            assert opcode == 2 and chunk and chunk == data[offset:offset + len(chunk)]
+            offset += len(chunk)
+        download.result()
+        assert receive(tcp, len(outbound)) == outbound
+        uploading.result()
+        # Disconnect the slow consumer while its peer has a read suspended.
+        blocked = pool.submit(tcp.sendall, data)
+        time.sleep(0.2)
+        assert not blocked.done()
+        ws.close()
+        try:
+            blocked.result(timeout=5)
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        closed(tcp)
+    print("PASS slow full-duplex readers, large frames, concurrent session and close under pressure")
 
 
 @contextlib.contextmanager
@@ -97,11 +152,17 @@ def main():
         target = f"127.0.0.1:{backend.getsockname()[1]}"
         with app(target) as port:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(f"http://127.0.0.1:{port}/vnc.html") as response:
-                assert response.status == 200
+            pages = ROOT / 'src/main/resources/pages'
+            for path in ('vnc.html', 'vnc_auto.html', 'vnc_lite.html', 'package.json',
+                         'core/rfb.js', 'core/websock.js', 'app/ui.js',
+                         'extensions/session.js', 'extensions/session.css', 'extensions/network.js',
+                         'extensions/performance.js', 'extensions/clipboard.js'):
+                with opener.open(f"http://127.0.0.1:{port}/{path}") as response:
+                    assert response.status == 200 and response.read() == (pages / path).read_bytes(), path
             with opener.open(f"http://127.0.0.1:{port}/websocketify/index") as response:
                 assert isinstance(json.load(response), dict)
             print("PASS static noVNC and JSON status endpoint")
+            slow_readers(port, backend)
             for attempt in range(20):
                 with websocket(port) as ws:
                     tcp, _ = backend.accept()

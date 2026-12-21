@@ -1,0 +1,27 @@
+#noVNC_network_stats {
+    position: fixed;
+    bottom: 10px;
+    right: 10px;
+    z-index: 1;
+    max-width: calc(100vw - 40px);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(23, 33, 45, .87);
+    color: #fff;
+    font: 12px/1.5 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    user-select: none;
+}
+
+#noVNC_network_hint, #noVNC_clipboard .noVNC_subheading {
+    max-width: 25em;
+    white-space: normal;
+    color: var(--novnc-darkgrey);
+    font-size: 0.875em;
+    line-height: 1.5;
+}
+
+#noVNC_network_hint {
+    margin: 4px 5px;
+}

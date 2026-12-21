@@ -3,7 +3,6 @@ package nexus.io.websocket.ify.service;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import nexus.io.aio.BytePacket;
 import nexus.io.tio.client.ClientChannelContext;
 import nexus.io.tio.client.ClientTioConfig;
 import nexus.io.tio.client.ConnectionCompletionHandler;
@@ -105,7 +104,7 @@ public class RelayService {
 
   public void forward(ChannelContext websocket, byte[] data) {
     RelaySession session = (RelaySession) websocket.getAttribute(RelaySession.ATTRIBUTE);
-    if (session == null || session.isClosed() || !Tio.send(session.getTcp(), new BytePacket(data))) {
+    if (session == null || session.isClosed() || !session.sendToTcp(data)) {
       close(websocket, "VNC connection unavailable");
     }
   }

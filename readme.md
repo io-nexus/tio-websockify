@@ -11,15 +11,18 @@
 ## 功能
 
 - 双向传递原始二进制数据，支持 VNC 的画面、键盘和鼠标操作。
-- 每个 WebSocket 使用独立 TCP 连接，共享 TCP 客户端配置。
+- 每个 WebSocket 使用独立 TCP 连接，共享 TCP 客户端配置。某个方向写入积压时只暂停该方向的读取，避免慢客户端持续堆积数据。
 - 正常关闭、客户端断网、后端断开及连接失败时联动清理连接。
 - 后端地址支持主机名、IPv4 和 `[IPv6]:端口`，由服务端配置固定目标。
-- 内置 noVNC 静态资源，以及返回 `RespBodyVo` 的 `GET /websocketify/index` 状态接口。
+- 内置 [noVNC 1.7.0](https://github.com/novnc/noVNC/tree/v1.7.0)，支持双向文本剪贴板、弱网预设、自适应画质和实时网络统计。
+- 提供返回 `RespBodyVo` 的 `GET /websocketify/index` 状态接口。
 - Docker 桌面支持持久化、随机密码、健康检查和独立的构建/Chrome 代理。
 
 ## 仅构建和运行转发服务
 
-准备 JDK、Maven 和用于读取 `build.txt` 的 `build` 命令。当前 Java 源码兼容 Java 8；容器使用 Java 21。Windows 构建前将 `build.txt` 的 `JAVA_HOME` 改成实际 JDK 安装目录。Linux 使用当前 `JAVA_HOME` / `PATH`。Maven 需能访问项目依赖所在仓库。
+准备 JDK、Maven 和用于读取 `build.txt` 的 `build` 命令。使用 JDK 8 构建，容器使用 Java 21 运行。Windows 构建前将 `build.txt` 的 `JAVA_HOME` 改成实际 JDK 安装目录。Linux 使用当前 `JAVA_HOME` / `PATH`。前端静态文件随 JAR 打包，不需要 npm 构建。
+
+项目依赖 `nexus.io:tio-boot:2.1.9`。如果 Maven 仓库没有该版本，或缓存的同版本缺少新接口，先在 [tio-boot 源码目录](https://github.com/io-nexus/tio-boot/tree/bb1c327) 用 JDK 8 执行 `mvn clean install -DskipTests -Dgpg.skip=true`，再回到本项目构建。`bb1c327` 是本次核对的上游提交。
 
 在项目根目录执行：
 
@@ -28,14 +31,15 @@ build
 java -jar target/tio-websockify-1.0.0.jar --server.port=8080 --vnc-server=127.0.0.1:5901
 ```
 
-`build.txt` 的 Windows 和 Linux 构建均执行生产打包并跳过 GPG 签名和测试，产物位于 `target`。单独运行测试：
+`build.txt` 默认跳过 GPG 签名和测试。也可不依赖 `build` 命令，直接用 Maven 打生产包并运行测试：
 
 ```bash
-mvn test -Dgpg.skip=true
-python src/test/python/relay_integration.py
+mvn clean package -Pproduction -Dgpg.skip=true
+python3 src/test/python/relay_integration.py
+node --test src/test/js/clipboard.mjs src/test/js/network.mjs
 ```
 
-第二个命令需要 Python 3 和已打包的 JAR，会启动临时 TCP 服务和 Java 进程，验证二进制转发及连接关闭行为。可以通过 `RELAY_JAVA` 环境变量指定测试使用的 Java 可执行文件。
+第二个命令只需 Python 3 标准库和已打包的 JAR，会启动临时 TCP 服务和 Java 进程，验证双向慢读、并发会话、大帧顺序及断开清理。可用 `RELAY_JAVA` 指定 Java 可执行文件。第三个命令使用 Node.js（建议 22 或更新版本）测试剪贴板按键、档位切换和统计采样，不需要真实 VNC 服务。
 
 打开 [noVNC 页面](http://localhost:8080/vnc.html)，WebSocket 路径使用 `websockify`，输入后端 VNC 密码即可连接。VNC 服务需要预先运行，端口通常为 `5900 + display`。例如 display `:1` 使用 `5901`。
 
@@ -43,6 +47,38 @@ python src/test/python/relay_integration.py
 | --- | --- |
 | `server.port` | HTTP 和 WebSocket 共用的监听端口；上述示例显式设为 `8080` |
 | `vnc-server` | 必填，目标地址，如 `127.0.0.1:5901` 或 `[::1]:5901` |
+
+## 浏览器远程桌面
+
+推荐用 `/vnc.html`。旧入口 `/vnc_auto.html` 会保留查询参数和 `#` 后的参数并跳转到主页面。`/vnc_lite.html` 是上游精简页面，不含下述扩展。远程访问请使用 HTTPS、WSS 和访问认证，反向代理需支持 `/websockify` 的 WebSocket 升级。不要把 VNC 密码写入 URL。
+
+### 双向文本剪贴板
+
+1. **Windows → Linux**：在本机复制文本，点击浏览器中的远端输入框，按 `Ctrl+V`；XFCE 等终端通常用 `Ctrl+Shift+V`。页面只处理主动粘贴，不轮询本机剪贴板，也不申请读取权限。
+2. **Linux → Windows**：打开侧栏的“剪贴板”，勾选“桌面聚焦时将远端文本自动复制到本机”，再点击远端桌面并在 Linux 应用中复制。此功能会覆盖本机剪贴板，只在信任的会话中使用；默认关闭，断开后重置。需要 HTTPS 或本机 `localhost` 等安全上下文，浏览器也必须允许写入剪贴板。
+3. **手动方式**：若浏览器没有触发粘贴或不允许自动写入，可在侧栏文本框中手动复制或粘贴。向远端发送时先点击文本框外使编辑生效，再用远端应用的“粘贴”菜单。
+
+仅支持文本，不传输图片或文件。“仅查看”模式不启用双向快捷操作。VNC 服务端需允许相应方向的剪贴板传输；中文和 emoji 需要 Extended Clipboard 支持，旧协议仅支持 Latin-1。扩展协议由服务端按需请求内容，弱网下请等一次粘贴完成再复制下一段。
+
+### 弱网和实时统计
+
+先试 [自适应 + 统计](http://localhost:8080/vnc.html?autoconnect=1&resize=scale&network=auto&stats=1)。若希望固定带宽较低的档位，在侧栏“设置 → 网络模式”切换，或用 [弱网](http://localhost:8080/vnc.html?network=weak&resize=scale&stats=1) 链接。切换无需重连。
+
+| `network` | 模式 | 请求的远端分辨率 | 画质（0～9） | 增量更新请求上限 |
+| --- | --- | --- | --- | --- |
+| `manual` | 手动，首次使用默认 | 按原缩放设置 | 默认 6，可调 | 不额外限制 |
+| `auto` | 自适应 | 标准、弱网、极弱网之间切换，不超过连接时的宽高 | 随档位 | 随档位 |
+| `hd` | 高清 | 1920×1080 | 8 | 60 次/秒 |
+| `standard` | 标准 | 1600×900 | 6 | 30 次/秒 |
+| `weak` | 弱网 | 1280×720 | 3 | 15 次/秒 |
+| `very-weak` | 极弱网 | 1024×768 | 1 | 10 次/秒 |
+
+- 自适应从标准档开始，每秒采样。桌面有活动且连续 3 次出现高延迟或更新停滞时降一档，连续 8 次流畅时升一档。空闲时不会因为低帧率降档。预设的压缩级别为 2；切回手动恢复原来的 `quality`、`compression` 和更新方式，不强制恢复旧分辨率。
+- **预设可能改变其他人看到的共享桌面**。远端调整大小需要服务端支持 ExtendedDesktopSize 且不是仅查看模式。若服务端拒绝，可直接降低 VNC 服务启动分辨率。`resize=scale` 只缩放浏览器画布，本身不减少流量。
+- 勾选“显示网络统计”或指定 `stats=1`，右下角显示生效档位、实际分辨率、每秒接收的 WebSocket 有效载荷、完整画面更新次数（FPS）以及到 VNC 服务端的往返时间（RTT）。静止桌面 0 FPS 属正常情况。服务端不支持 Fence 探测时 RTT 显示 `—`；`≥` 表示仍在等待响应。
+- 相同编码和画面下，浏览器连接比直连 VNC 多一层 WebSocket 封装。实际流量更受画面变化、编码和更新频率影响。弱网档通过降低画质及请求频率节省流量，代价是细节和流畅度下降，延迟高时实际 FPS 也会受往返时间限制。
+
+**流量对照示例**：本机浏览器连接独立 TigerVNC，在各档位稳定后，用同一个 640×360 窗口以每秒 24 次滚动相同的文字和彩色图案，共 5 秒。浏览器收到的有效载荷分别为标准 5.75 MiB、弱网 1.91 MiB、极弱网 1.06 MiB，不含 TCP、TLS 和 WebSocket 头。这是该场景的测量值，不是固定节省比例。复测时应保持画面、操作时长和服务端相同，排除初次连接和分辨率切换时的全屏刷新。
 
 ## Docker 桌面：四种构建方式
 
@@ -143,8 +179,9 @@ sudo cat .local/vnc-password
 
 - `handler`：HTTP/WebSocket 入口与 TCP 数据编解码。
 - `service`：由 WebSocket handler 显式创建并在所有连接间共享的转发服务。
-- `model`：连接会话数据及生命周期。
-- `listener`：底层连接关闭时清理转发会话。
+- `model`：连接会话和双向流量控制。每方向按待写字节及每包 256 字节估算开销计数，达到 512 KiB 后暂缓下一次读取，降至 256 KiB 时恢复。水位不是单帧大小或进程内存硬上限。
+- `listener`：写完成后更新水位，底层连接关闭时清理转发会话。
 - `config`：注册 GET 与 WebSocket 路由。
+- `src/main/resources/pages/extensions`：剪贴板、网络档位和统计扩展。升级 noVNC 时保留 `vnc.html`、`app/ui.js` 和中文翻译的接入点，以及 `core/rfb.js`、`core/websock.js` 的帧请求、尺寸、Fence 和字节统计改动。
 
 项目地址：[tio-websockify](https://github.com/io-nexus/tio-websockify)。

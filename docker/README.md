@@ -20,7 +20,13 @@ Get-Content .local/vnc-password
 
 镜像内 Debian 软件包默认从中科大镜像源下载，Chrome 使用 Google 官方签名源。更换 Debian 源时可向 `docker build` 传入 `--build-arg DEBIAN_MIRROR=deb.debian.org`。Docker daemon 的代理配置发生变化时，脚本会重启 WSL 中的 Docker 服务。
 
-打开 <http://localhost:8080/vnc.html>，点击连接，输入密码。也可用 <http://localhost:8080/vnc.html?autoconnect=true&resize=scale> 自动发起连接。
+打开 <http://localhost:8080/vnc.html>，点击连接，输入密码。也可用 <http://localhost:8080/vnc.html?autoconnect=true&resize=scale> 自动发起连接。已有容器升级时需要重新打包 JAR、构建镜像并重建容器；只执行 `docker compose restart` 不会加载新版页面。Windows 可重新运行上述脚本，Linux 按[项目构建步骤](../readme.md#docker-桌面四种构建方式)执行。
+
+## 剪贴板和弱网
+
+- 在 Windows 复制文本后，点击 noVNC 中的 Linux 应用，按 `Ctrl+V`，XFCE 终端用 `Ctrl+Shift+V`。反向复制需在侧栏“剪贴板”中勾选“桌面聚焦时将远端文本自动复制到本机”，再点回桌面。该选项会覆盖本机剪贴板，断开后关闭；浏览器拒绝写入时可从侧栏手动复制。
+- 带宽不稳定时，打开[自适应模式和统计](http://localhost:8080/vnc.html?autoconnect=1&network=auto&stats=1&resize=scale)。要固定低流量档位，将 `network` 改成 `weak` 或 `very-weak`。`resize=scale` 只改变本地显示大小，不节省传输流量。
+- `VNC_GEOMETRY` 指定 TigerVNC 启动时的分辨率；预设可能在连接后改变整个共享桌面。多人共用且不希望自动调整时，选择 `network=manual` 并使用本地缩放。详见[浏览器远程桌面](../readme.md#浏览器远程桌面)。
 
 ## 代理
 
@@ -73,7 +79,7 @@ sudo docker exec tio-websockify-desktop google-chrome --version
 | 配置 | 默认值 | 用途 |
 | --- | --- | --- |
 | `DESKTOP_PORT` | `8080` | Windows/WSL 本机访问端口 |
-| `VNC_GEOMETRY` | `1600x900` | 桌面分辨率 |
+| `VNC_GEOMETRY` | `1600x900` | TigerVNC 启动分辨率 |
 | `BUILD_PROXY` | 空（直连） | 镜像拉取和软件安装代理 |
 | `CHROME_PROXY_SERVER` | 空（直连） | Chrome 网页访问代理 |
 | `VNC_PASSWORD_FILE` | `/run/secrets/vnc_password` | 容器内密码文件 |
@@ -84,7 +90,7 @@ Chrome 启动器使用 `--no-sandbox` 兼容默认 Docker 环境，并以普通�
 
 Google 的安装说明：[在 Linux 安装 Chrome](https://support.google.com/chrome/answer/95346)。
 
-## 实机验收
+## 历史实机验收
 
 2026-10-09 在本机 Ubuntu WSL 中构建并启动单容器，通过 Windows 可见 Chrome 窗口使用 deepseek-browser-use 验证：
 
