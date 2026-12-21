@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -153,12 +154,23 @@ def main():
         with app(target) as port:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             pages = ROOT / 'src/main/resources/pages'
-            for path in ('vnc.html', 'vnc_auto.html', 'vnc_lite.html', 'package.json',
-                         'core/rfb.js', 'core/websock.js', 'app/ui.js',
+            def get(path):
+                with opener.open(f"http://127.0.0.1:{port}/{path}") as response:
+                    assert response.status == 200, path
+                    return response.read()
+
+            main_page = get('vnc.html')
+            base = re.search(rb'<base href="\./(novnc-\d{17})/">', main_page)
+            assert base, 'missing build-specific noVNC asset directory'
+            version = base.group(1)
+            for path, html in [('vnc.html', main_page), ('vnc_lite.html', get('vnc_lite.html'))]:
+                assert html == (pages / path).read_bytes().replace(b'@novnc.assets@', version), path
+            assert get('vnc_auto.html') == (pages / 'vnc_auto.html').read_bytes()
+            for path in ('package.json', 'defaults.json', 'mandatory.json', 'app/styles/base.css',
+                         'core/rfb.js', 'core/websock.js', 'app/ui.js', 'app/error-handler.js',
                          'extensions/session.js', 'extensions/session.css', 'extensions/network.js',
                          'extensions/performance.js', 'extensions/clipboard.js'):
-                with opener.open(f"http://127.0.0.1:{port}/{path}") as response:
-                    assert response.status == 200 and response.read() == (pages / path).read_bytes(), path
+                assert get(version.decode() + '/' + path) == get(path) == (pages / path).read_bytes(), path
             with opener.open(f"http://127.0.0.1:{port}/websocketify/index") as response:
                 assert isinstance(json.load(response), dict)
             print("PASS static noVNC and JSON status endpoint")

@@ -52,6 +52,8 @@ node --test src/test/js/clipboard.mjs src/test/js/network.mjs
 
 推荐用 `/vnc.html`。旧入口 `/vnc_auto.html` 会保留查询参数和 `#` 后的参数并跳转到主页面。`/vnc_lite.html` 是上游精简页面，不含下述扩展。远程访问请使用 HTTPS、WSS 和访问认证，反向代理需支持 `/websockify` 的 WebSocket 升级。不要把 VNC 密码写入 URL。
 
+Maven 打包时为主页面和精简页面生成 `novnc-<构建时间>/` 资源目录，避免浏览器或 CDN 把旧版脚本与新版页面混用。请用 `mvn clean package` 构建，不单独替换 HTML。反向代理需保留该目录的相对路径，入口 HTML 不要设置长时间缓存。
+
 ### 双向文本剪贴板
 
 1. **Windows → Linux**：在本机复制文本，点击浏览器中的远端输入框，按 `Ctrl+V`；XFCE 等终端通常用 `Ctrl+Shift+V`。页面只处理主动粘贴，不轮询本机剪贴板，也不申请读取权限。

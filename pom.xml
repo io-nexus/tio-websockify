@@ -18,6 +18,8 @@
 
     <hotswap-classloader.version>1.2.9</hotswap-classloader.version>
     <tio-boot.version>2.1.9</tio-boot.version>
+    <maven.build.timestamp.format>yyyyMMddHHmmssSSS</maven.build.timestamp.format>
+    <novnc.assets>novnc-${maven.build.timestamp}</novnc.assets>
 
 
     <!-- 应用程序属性 -->
@@ -62,6 +64,39 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <resources>
+      <!-- Keep the original static paths for existing integrations. -->
+      <resource>
+        <directory>src/main/resources</directory>
+        <excludes>
+          <exclude>pages/vnc.html</exclude>
+          <exclude>pages/vnc_lite.html</exclude>
+        </excludes>
+      </resource>
+      <resource>
+        <directory>src/main/resources</directory>
+        <includes>
+          <include>pages/vnc.html</include>
+          <include>pages/vnc_lite.html</include>
+        </includes>
+        <filtering>true</filtering>
+      </resource>
+      <!-- A new base URL covers nested ES imports and CSS assets as well. -->
+      <resource>
+        <directory>src/main/resources/pages</directory>
+        <targetPath>pages/${novnc.assets}</targetPath>
+        <includes>
+          <include>app/**</include>
+          <include>core/**</include>
+          <include>extensions/**</include>
+          <include>vendor/**</include>
+          <include>*.json</include>
+        </includes>
+      </resource>
+    </resources>
+  </build>
 
   <profiles>
     <!-- 开发环境配置 -->
