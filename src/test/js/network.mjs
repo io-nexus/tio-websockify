@@ -79,12 +79,69 @@ test('profiles and manual settings can be changed on a live session', () => {
     assert.deepEqual(rfb, { targetSize: null, frameRate: 0, qualityLevel: 7, compressionLevel: 5 });
 });
 
+test('adaptive keeps a smooth 460 ms desktop at standard regardless of traffic volume', () => {
+    for (const bytesPerSecond of [11.6 * 1024, 1024 * 1024]) {
+        const mode = new AdaptiveMode();
+        for (const rtt of [460, 460, 460, 460, 460, 460, 452, 480, 475, 460]) {
+            assert.equal(mode.sample({ rtt, fps: 24, bytesPerSecond }), 'standard');
+        }
+    }
+});
+
+test('adaptive responds to extra delay and recovers on a high-latency path', () => {
+    const mode = new AdaptiveMode();
+    const feed = (count, rtt) => {
+        for (let i = 0; i < count; i++) mode.sample({ rtt, fps: 24, bytesPerSecond: 12000 });
+        return mode.profile;
+    };
+    assert.equal(feed(3, 460), 'standard');
+    assert.equal(feed(2, 750), 'standard');
+    assert.equal(feed(1, 750), 'weak');
+    assert.equal(feed(3, 750), 'very-weak');
+    assert.equal(feed(7, 475), 'very-weak');
+    assert.equal(feed(1, 475), 'weak');
+    assert.equal(feed(8, 475), 'standard');
+});
+
+test('only completed probes in the last minute set the RTT baseline', () => {
+    const mode = new AdaptiveMode();
+    const sample = (now, rtt, waiting = 0) => mode.sample({ rtt, waiting, fps: 24, bytesPerSecond: 12000 }, now);
+    sample(0, null, 1000);
+    assert.equal(mode.baseRtt, null);
+    sample(1000, 210);
+    sample(59000, 460);
+    sample(60000, null, 1000);
+    assert.equal(mode.baseRtt, 210);
+    assert.equal(sample(61000, 460), 'standard');
+    assert.equal(mode.baseRtt, 460);
+    assert.equal(sample(62000, 460), 'standard');
+    assert.equal(sample(63000, 460), 'standard');
+    sample(124000, null);
+    assert.equal(mode.baseRtt, null);
+});
+
+test('pending probes can signal rising delay but cannot set a baseline or trigger recovery', () => {
+    const mode = new AdaptiveMode();
+    const feed = (now, rtt, waiting = 0) => mode.sample({ rtt, waiting, fps: 24, bytesPerSecond: 12000 }, now);
+    feed(0, 460);
+    feed(1000, null, 1000);
+    feed(2000, null, 2000);
+    // A backgrounded tab must not carry its streak across the gap.
+    assert.equal(feed(10000, null, 1000), 'standard');
+    feed(11000, null, 2000);
+    assert.equal(feed(12000, null, 3000), 'weak');
+    assert.equal(mode.baseRtt, 460);
+    for (let i = 1; i <= 8; i++) feed(12000 + i * 1000, null, 100);
+    assert.equal(mode.profile, 'weak');
+});
+
 test('adaptive ignores idle links and spikes and recovers in steps', () => {
     const mode = new AdaptiveMode();
     const feed = (count, rtt, fps, bytesPerSecond) => {
         for (let i = 0; i < count; i++) mode.sample({ rtt, fps, bytesPerSecond });
         return mode.profile;
     };
+    assert.equal(feed(1, 80, 4, 10000), 'standard');
     assert.equal(feed(2, 420, 4, 10000), 'standard');
     assert.equal(feed(10, 420, 0, 32), 'standard');
     assert.equal(feed(3, 220, 4, 10000), 'weak');
@@ -115,8 +172,10 @@ test('statistics count completed updates, ignore stale Fence replies and stop on
     now -= 60;
     tick();
     assert.equal(formatStats(samples[1]), '1280×720  ·  ↓ 1.00 MiB/s  ·  12 FPS  ·  RTT 60 ms');
+    assert.match(formatStats(samples[1], 50), /RTT 60 ms .*Base 50 ms .*Δ \+10 ms/);
     tick();
     assert.equal(samples[2].waiting, 1000);
+    assert.match(formatStats(samples[2], 50), /RTT ≥1000 ms .*Base 50 ms$/);
     document.hidden = true;
     tick();
     stop();

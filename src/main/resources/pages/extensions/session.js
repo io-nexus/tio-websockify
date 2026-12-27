@@ -48,12 +48,13 @@ export function installSession(ui) {
 
     function report(sample) {
         if (adaptive) {
-            const next = adaptive.sample({ ...sample, rtt: sample.waiting || sample.rtt });
+            const next = adaptive.sample(sample);
             if (next !== profile) apply(next);
         }
         if (stats.checked) {
             const label = select.querySelector(`option[value="${profile}"]`).textContent.split(' · ')[0];
-            overlay.textContent = `${label}  ·  ${formatStats(sample)}`;
+            const mode = adaptive ? `${select.selectedOptions[0].textContent} · ${label}` : label;
+            overlay.textContent = `${mode}  ·  ${formatStats(sample, adaptive?.baseRtt)}`;
         }
     }
 

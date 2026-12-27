@@ -25,6 +25,7 @@ export function monitorConnection(rfb, report) {
                      fps: (current.frames - last.frames) / seconds,
                      rtt: waiting ? null : rtt, waiting });
             if (pending === null || waiting >= 5000) {
+                rtt = null;
                 pending = rfb.probeLatency(now) ? now : null;
             }
         }
@@ -40,9 +41,14 @@ export function monitorConnection(rfb, report) {
     };
 }
 
-export function formatStats({ width, height, bytesPerSecond, fps, rtt, waiting }) {
+export function formatStats({ width, height, bytesPerSecond, fps, rtt, waiting }, baseRtt = null) {
     const latency = waiting ? `≥${waiting} ms` : rtt === null ? '—' : `${rtt} ms`;
     const rate = bytesPerSecond < 1048576 ? `${(bytesPerSecond / 1024).toFixed(1)} KiB/s` :
         `${(bytesPerSecond / 1048576).toFixed(2)} MiB/s`;
-    return `${width}×${height}  ·  ↓ ${rate}  ·  ${Math.round(fps)} FPS  ·  RTT ${latency}`;
+    let text = `${width}×${height}  ·  ↓ ${rate}  ·  ${Math.round(fps)} FPS  ·  RTT ${latency}`;
+    if (baseRtt !== null) {
+        text += `  ·  Base ${baseRtt} ms`;
+        if (rtt !== null) text += `  ·  Δ +${rtt - baseRtt} ms`;
+    }
+    return text;
 }

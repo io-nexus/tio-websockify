@@ -12,17 +12,31 @@ export class AdaptiveMode {
     constructor() {
         this.level = levels.length - 1;
         this.score = 0;
+        this.probes = [];
+        this.baseRtt = null;
+        this.lastSample = null;
     }
 
     get profile() { return levels[this.level]; }
 
-    sample({ rtt, bytesPerSecond, fps }) {
+    sample({ rtt, waiting = 0, bytesPerSecond, fps }, now = performance.now()) {
+        if (this.lastSample !== null && now - this.lastSample > 3000) this.score = 0;
+        this.lastSample = now;
+
+        // A long path need not be congested. Only completed Fence probes can
+        // establish the rolling minimum; a pending probe is just a lower bound.
+        this.probes = this.probes.filter(p => now - p.time < 60000);
+        if (!waiting && rtt !== null) this.probes.push({ time: now, rtt });
+        this.baseRtt = this.probes.length ? Math.min(...this.probes.map(p => p.rtt)) : null;
+        const delay = waiting || rtt;
+        const extra = delay === null || this.baseRtt === null ? null : delay - this.baseRtt;
+
         // An idle desktop isn't a slow link. A stream with bytes but few
         // complete updates is useful evidence even without Fence support.
         const stalled = bytesPerSecond >= 8192 && fps < 2;
         const busy = fps >= 2 || bytesPerSecond >= 8192;
-        const slow = stalled || (rtt !== null && rtt >= (this.level === 2 ? 180 : 380));
-        const fast = fps >= 5 && (rtt !== null ? rtt < (this.level === 0 ? 230 : 100) : fps >= 8);
+        const slow = stalled || (extra !== null && extra >= (this.level === 2 ? 120 : 250));
+        const fast = !waiting && (extra === null ? fps >= 8 : fps >= 5 && extra < (this.level === 0 ? 120 : 60));
         if (busy && slow && this.level > 0) {
             this.score = Math.min(0, this.score) - 1;
         } else if (busy && fast && this.level < levels.length - 1) {
