@@ -145,7 +145,6 @@ export default class RFB extends EventTargetMixin {
 
         this._supportsContinuousUpdates = false;
         this._enabledContinuousUpdates = false;
-        this._stoppingContinuous = false;
         this._frameRate = 0;
         this._frameTimer = null;
         this._lastFrameRequest = 0;
@@ -346,31 +345,13 @@ export default class RFB extends EventTargetMixin {
         this._requestRemoteResize();
     }
 
-    // Pace incremental requests, never discard a rectangle or an input event.
+    // Pace fallback requests only. Stopping server push costs one RTT per update.
     set frameRate(rate) {
-        if (this._frameRate === rate) return;
         this._frameRate = rate;
-        if (!this._supportsContinuousUpdates || this._stoppingContinuous) return;
-        if (rate && this._enabledContinuousUpdates) {
-            // The server acknowledges with EndOfContinuousUpdates. Don't
-            // request a second stream while its last updates are in flight.
-            this._stoppingContinuous = true;
-            this._enabledContinuousUpdates = false;
-            RFB.messages.enableContinuousUpdates(this._sock, false, 0, 0, 0, 0);
-        } else if (!rate) {
-            this._startContinuousUpdates();
-        }
-    }
-
-    _startContinuousUpdates() {
-        clearTimeout(this._frameTimer);
-        this._frameTimer = null;
-        this._enabledContinuousUpdates = true;
-        this._updateContinuousUpdates();
     }
 
     _requestNextFrame() {
-        if (this._enabledContinuousUpdates || this._stoppingContinuous || this._frameTimer !== null) return;
+        if (this._enabledContinuousUpdates || this._frameTimer !== null) return;
         const send = () => {
             this._frameTimer = null;
             if (this._rfbConnectionState !== 'connected') return;
@@ -2631,7 +2612,7 @@ export default class RFB extends EventTargetMixin {
             msgType = this._sock.rQshift8();
         }
 
-        let first, ret;
+        let ret;
         switch (msgType) {
             case 0:  // FramebufferUpdate
                 ret = this._framebufferUpdate();
@@ -2655,13 +2636,15 @@ export default class RFB extends EventTargetMixin {
                 return this._handleServerCutText();
 
             case 150: // EndOfContinuousUpdates
-                first = !this._supportsContinuousUpdates;
-                this._supportsContinuousUpdates = true;
-                this._enabledContinuousUpdates = false;
-                this._stoppingContinuous = false;
-                if (!this._frameRate) {
-                    this._startContinuousUpdates();
-                } else if (!first) {
+                // The first message advertises support. A later one ends push.
+                if (!this._supportsContinuousUpdates) {
+                    this._supportsContinuousUpdates = true;
+                    clearTimeout(this._frameTimer);
+                    this._frameTimer = null;
+                    this._enabledContinuousUpdates = true;
+                    this._updateContinuousUpdates();
+                } else if (this._enabledContinuousUpdates) {
+                    this._enabledContinuousUpdates = false;
                     this._requestNextFrame();
                 }
                 return true;

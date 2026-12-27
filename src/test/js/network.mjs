@@ -3,6 +3,65 @@ import assert from 'node:assert/strict';
 import { AdaptiveMode, applyProfile } from '../../main/resources/pages/extensions/network.js';
 import { formatStats, monitorConnection } from '../../main/resources/pages/extensions/performance.js';
 
+// Load noVNC's browser feature checks, then exercise the real RFB message loop.
+globalThis.window = new EventTarget();
+globalThis.document = {
+    documentElement: {}, body: { appendChild() {}, removeChild() {} },
+    createElement: () => ({ style: {}, appendChild() {}, parentNode: document.body }),
+};
+globalThis.MutationObserver = class {};
+const { default: RFB } = await import('../../main/resources/pages/core/rfb.js');
+
+function updateSession(t) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(performance, 'now', () => 1000);
+    const sent = [];
+    const rfb = Object.assign(Object.create(RFB.prototype), {
+        _sock: {}, _FBU: { rects: 0 }, _rfbConnectionState: 'connected',
+        _fbWidth: 1280, _fbHeight: 720, _framesReceived: 0,
+        _frameTimer: null, _lastFrameRequest: 0,
+        _framebufferUpdate: () => true, _sendEncodings() {},
+    });
+    t.mock.method(RFB.messages, 'enableContinuousUpdates', (_, enable, x, y, w, h) => sent.push([enable, w, h]));
+    t.mock.method(RFB.messages, 'fbUpdateRequest', (_, incremental) => sent.push(incremental));
+    function receive(type) {
+        rfb._sock.rQshift8 = () => type;
+        assert.equal(rfb._normalMsg(), true);
+    }
+    return { rfb, sent, receive };
+}
+
+test('weak presets use server push without a round trip per update, even across profile changes', t => {
+    const { rfb, sent, receive } = updateSession(t);
+    const manual = { quality: 6, compression: 2 };
+    applyProfile(rfb, 'weak', manual);
+    receive(150); // First EndOfContinuousUpdates advertises support.
+    for (const mode of ['very-weak', 'manual', 'standard', 'weak']) {
+        applyProfile(rfb, mode, manual);
+        receive(0); // FramebufferUpdate
+    }
+    t.mock.timers.tick(1000);
+    assert.equal(rfb.connectionStats.frames, 4);
+    assert.deepEqual(sent, [[true, 1280, 720]]);
+    receive(150); // Server stopped pushing: resume incremental requests.
+    assert.deepEqual(sent, [[true, 1280, 720], true]);
+});
+
+test('legacy servers get paced requests; a late push announcement cancels the pending pull', t => {
+    const { rfb, sent, receive } = updateSession(t);
+    applyProfile(rfb, 'very-weak', {});
+    receive(0);
+    receive(0);
+    t.mock.timers.tick(99);
+    assert.deepEqual(sent, [true]);
+    t.mock.timers.tick(1);
+    assert.deepEqual(sent, [true, true]);
+    receive(0);
+    receive(150);
+    t.mock.timers.tick(100);
+    assert.deepEqual(sent, [true, true, [true, 1280, 720]]);
+});
+
 test('profiles and manual settings can be changed on a live session', () => {
     const rfb = {};
     const manual = { quality: 7, compression: 5 };
